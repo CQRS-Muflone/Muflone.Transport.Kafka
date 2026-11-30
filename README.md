@@ -123,9 +123,9 @@ public class OrderCreatedEventHandler : IDomainEventHandlerAsync<OrderCreated>
 }
 ```
 
-### 3. Create consumers
+### 3. Create explicit consumers (optional)
 
-Consumers wire messages to their handlers. Extend the appropriate base class:
+For automatic handler subscriptions, skip to step 4. To wire messages to handlers through explicit consumers, extend the appropriate base class.
 
 ```csharp
 // Command consumer (one handler per command)
@@ -180,7 +180,11 @@ public class OrderShippedConsumer : IntegrationEventsConsumerBase<OrderShipped>
 
 ### 4. Register services in DI
 
+For automatic subscriptions, register the transport and your handlers. `MessageHandlersStarter` discovers the handlers and starts `KafkaSubscriber` when the host starts. This path supports retries and the optional dead-letter topic.
+
 ```csharp
+using Muflone;
+
 var builder = WebApplication.CreateBuilder(args);
 
 var loggerFactory = LoggerFactory.Create(logging => logging.AddConsole());
@@ -200,15 +204,15 @@ kafkaConfiguration.SchemaRegistryUsername = "schema-user";
 kafkaConfiguration.SchemaRegistryPassword = "schema-password";
 kafkaConfiguration.SerializationFormat = KafkaSerializationFormat.Json;
 
-// Register handlers
-builder.Services.AddScoped<ICommandHandlerAsync<CreateOrder>, CreateOrderCommandHandler>();
-builder.Services.AddScoped<IDomainEventHandlerAsync<OrderCreated>, OrderCreatedEventHandler>();
+// Optional. Create this topic on the broker first.
+// kafkaConfiguration.DeadLetterTopic = "muflone.dead-letter";
 
-// Register Muflone Kafka transport
 builder.Services.AddMufloneTransportKafka(loggerFactory, kafkaConfiguration);
+builder.Services.AddCommandHandler<CreateOrderCommandHandler>();
+builder.Services.AddDomainEventHandler<OrderCreatedEventHandler>();
 ```
 
-If you want to register explicit consumers too:
+For explicit consumers, keep the transport registration and use the registration below for the message types handled by those consumers. Choose one registration path per message type.
 
 ```csharp
 builder.Services.AddMufloneKafkaConsumers(
@@ -320,6 +324,20 @@ kafkaConfiguration.SerializationFormat = KafkaSerializationFormat.Avro;
 kafkaConfiguration.TopicNamingConvention = type => $"{type.Name.ToLowerInvariant()}";
 ```
 
+## Consumer retries and offsets
+
+Explicit consumers and automatic handler subscriptions commit the offset after successful processing. A processing failure triggers two retries of the same record, after 100 ms and 200 ms. By default, the consumer stops and releases its partitions after all three attempts fail. Restart consumption after addressing the failure. Kafka resumes from the group's committed offset, or applies `AutoOffsetReset` when no committed offset is available.
+
+To continue after a permanent processing failure, create a separate dead-letter topic on the same broker and configure it before starting the consumer.
+
+```csharp
+kafkaConfiguration.DeadLetterTopic = "muflone.dead-letter";
+```
+
+The dead-letter record carries the original key, value bytes, and headers. The consumer appends `muflone-dlq-source-topic`, `muflone-dlq-source-partition`, `muflone-dlq-source-offset`, and `muflone-dlq-error-type`. It commits the source offset after Kafka confirms the dead-letter write. If the write or commit fails, the consumer stops. A crash or commit failure after a confirmed write can produce duplicate dead-letter records when the source record is retried.
+
+Handlers can run more than once, including when Kafka cannot confirm the commit. Keep handler side effects idempotent. Migrate references typed as `MessageSubscriberBase<KafkaSubscriptionChannel>` to `IMessageSubscriber`.
+
 ## Registered Services
 
 `AddMufloneTransportKafka` registers the following services as singletons:
@@ -331,6 +349,31 @@ kafkaConfiguration.TopicNamingConvention = type => $"{type.Name.ToLowerInvariant
 | `IMessageSubscriber` | `KafkaSubscriber`      |
 | `IHostedService`     | `KafkaBrokerStarter`   |
 | `IHostedService`     | `MessageHandlersStarter` |
+
+## Integration tests
+
+The integration tests use Kafka and Schema Registry. They send commands to an explicit consumer and publish events to an automatic handler in `Legacy`, `Json`, `Avro`, and `Protobuf` formats.
+
+To run the full suite locally, start Docker and run these commands from the repository root.
+
+```sh
+docker compose -p muflone-kafka-integration -f docker-samples/docker-compose.yml up -d --wait --wait-timeout 120 kafka schema-registry
+MUFLONE_KAFKA_INTEGRATION_TESTS=1 dotnet test src/Muflone.Transport.Kafka.slnx
+```
+
+In PowerShell, set `$env:MUFLONE_KAFKA_INTEGRATION_TESTS = '1'` before running `dotnet test`. The integration cases are skipped by default. Stop the test services with `docker compose -p muflone-kafka-integration -f docker-samples/docker-compose.yml down`.
+
+### SASL smoke tests
+
+The smoke tests send a command and publish an event through a Kafka broker using `SASL_PLAINTEXT` with `PLAIN`. The two Compose samples use the same host port. Stop the integration stack before starting the SASL broker.
+
+```sh
+docker compose -p muflone-kafka-sasl -f docker-samples/docker-compose.sasl.yml up -d --wait --wait-timeout 120 kafka
+MUFLONE_KAFKA_SASL_TESTS=1 dotnet test src/Muflone.Transport.Kafka.slnx --filter FullyQualifiedName~Sasl
+docker compose -p muflone-kafka-sasl -f docker-samples/docker-compose.sasl.yml down
+```
+
+In PowerShell, set `$env:MUFLONE_KAFKA_SASL_TESTS = '1'` before running `dotnet test`.
 
 ## Fully working example
 TODO

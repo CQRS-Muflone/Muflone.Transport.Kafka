@@ -5,15 +5,6 @@
 
 Muflone extension to manage messages on Kafka, designed for CQRS and Event Sourcing architectures.
 
-## Breaking Changes
-
-### v10.1.0 - Handler subscription alignment
-
-Kafka now supports the same `IMessageSubscriber` and `MessageHandlersStarter` integration style used by `Muflone.Transport.RabbitMQ`.
-
-Explicit consumers are still supported, but the transport can now also dispatch handlers through Muflone's subscriber infrastructure without relying on the old consumer-subscription approach.
-
----
 
 ## Features
 
@@ -123,9 +114,9 @@ public class OrderCreatedEventHandler : IDomainEventHandlerAsync<OrderCreated>
 }
 ```
 
-### 3. Create consumers
+### 3. Create explicit consumers (optional)
 
-Consumers wire messages to their handlers. Extend the appropriate base class:
+For automatic handler subscriptions, skip to step 4. To wire messages to handlers through explicit consumers, extend the appropriate base class.
 
 ```csharp
 // Command consumer (one handler per command)
@@ -180,7 +171,11 @@ public class OrderShippedConsumer : IntegrationEventsConsumerBase<OrderShipped>
 
 ### 4. Register services in DI
 
+For automatic subscriptions, register the transport and your handlers. `MessageHandlersStarter` discovers the handlers and starts `KafkaSubscriber` when the host starts. This path supports retries and the optional dead-letter topic.
+
 ```csharp
+using Muflone;
+
 var builder = WebApplication.CreateBuilder(args);
 
 var loggerFactory = LoggerFactory.Create(logging => logging.AddConsole());
@@ -200,15 +195,15 @@ kafkaConfiguration.SchemaRegistryUsername = "schema-user";
 kafkaConfiguration.SchemaRegistryPassword = "schema-password";
 kafkaConfiguration.SerializationFormat = KafkaSerializationFormat.Json;
 
-// Register handlers
-builder.Services.AddScoped<ICommandHandlerAsync<CreateOrder>, CreateOrderCommandHandler>();
-builder.Services.AddScoped<IDomainEventHandlerAsync<OrderCreated>, OrderCreatedEventHandler>();
+// Optional. Create this topic on the broker first.
+// kafkaConfiguration.DeadLetterTopic = "muflone.dead-letter";
 
-// Register Muflone Kafka transport
 builder.Services.AddMufloneTransportKafka(loggerFactory, kafkaConfiguration);
+builder.Services.AddCommandHandler<CreateOrderCommandHandler>();
+builder.Services.AddDomainEventHandler<OrderCreatedEventHandler>();
 ```
 
-If you want to register explicit consumers too:
+For explicit consumers, keep the transport registration and use the registration below for the message types handled by those consumers. Choose one registration path per message type.
 
 ```csharp
 builder.Services.AddMufloneKafkaConsumers(
