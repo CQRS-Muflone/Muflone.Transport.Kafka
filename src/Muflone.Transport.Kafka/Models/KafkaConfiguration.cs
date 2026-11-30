@@ -18,6 +18,7 @@ public class KafkaConfiguration
     public string GroupId { get; }
     public string ClientId { get; }
     public AutoOffsetReset AutoOffsetReset { get; }
+    public string? DeadLetterTopic { get; set; }
     public KafkaSerializationFormat SerializationFormat { get; set; } = KafkaSerializationFormat.Legacy;
     public SecurityProtocol? BrokerSecurityProtocol { get; set; }
     public SaslMechanism? BrokerSaslMechanism { get; set; }

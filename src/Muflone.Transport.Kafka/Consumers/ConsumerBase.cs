@@ -102,69 +102,34 @@ public abstract class ConsumerBase : IAsyncDisposable
     {
         try
         {
-            while (!cancellationToken.IsCancellationRequested)
-            {
-                ConsumeResult<string, byte[]>? consumeResult;
-
-                try
-                {
-                    consumeResult = consumer.Consume(cancellationToken);
-                }
-                catch (ConsumeException ex)
-                {
-                    Logger.LogError(ex, "Kafka consume error for consumer '{ConsumerType}': {ErrorReason}", GetType().FullName, ex.Error.Reason);
-                    continue;
-                }
-
-                if (consumeResult?.Message?.Value == null)
-                    continue;
-
-                try
-                {
-                    var message = await _kafkaMessageSerializer
-                        .DeserializeAsync<TMessage>(consumeResult.Topic, consumeResult.Message.Value, cancellationToken)
-                        .ConfigureAwait(false);
-
-                    if (message == null)
-                    {
-                        Logger.LogWarning(
-                            "Kafka message at topic '{TopicName}' and offset '{Offset}' could not be deserialized as '{MessageType}'",
-                            consumeResult.Topic,
-                            consumeResult.Offset.Value,
-                            typeof(TMessage).FullName);
-                        continue;
-                    }
-
-                    Logger.LogInformation(
-                        "Received message '{MessageId}' from topic '{TopicName}' at offset '{Offset}'",
-                        message.MessageId,
-                        consumeResult.Topic,
-                        consumeResult.Offset.Value);
-
-                    await messageHandler(message, cancellationToken).ConfigureAwait(false);
-                    consumer.Commit(consumeResult);
-                }
-                catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
-                {
-                    break;
-                }
-                catch (Exception ex)
-                {
-                    Logger.LogError(
-                        ex,
-                        "An error occurred while processing a Kafka message from topic '{TopicName}' at offset '{Offset}'",
-                        consumeResult.Topic,
-                        consumeResult.Offset.Value);
-                }
-            }
-        }
-        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
-        {
+            await KafkaConsumerLoop.RunAsync(consumer, ProcessMessageAsync, Configuration, Logger, cancellationToken).ConfigureAwait(false);
         }
         finally
         {
-            consumer.Close();
-            consumer.Dispose();
+            try
+            {
+                consumer.Close();
+            }
+            finally
+            {
+                consumer.Dispose();
+            }
+        }
+
+        async Task ProcessMessageAsync(ConsumeResult<string, byte[]> record, CancellationToken token)
+        {
+            var message = await _kafkaMessageSerializer
+                .DeserializeAsync<TMessage>(record.Topic, record.Message.Value, token)
+                .ConfigureAwait(false)
+                ?? throw new InvalidOperationException($"Kafka message could not be deserialized as '{typeof(TMessage).FullName}'.");
+
+            Logger.LogInformation(
+                "Received message '{MessageId}' from topic '{TopicName}' at offset '{Offset}'",
+                message.MessageId,
+                record.Topic,
+                record.Offset.Value);
+
+            await messageHandler(message, token).ConfigureAwait(false);
         }
     }
 
