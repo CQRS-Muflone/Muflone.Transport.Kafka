@@ -213,6 +213,7 @@ public class DeadLetterTest
             if (message.OrderNumber == "next")
                 NextReceived.TrySetResult();
 
+            return Task.CompletedTask;
         }
     }
 }

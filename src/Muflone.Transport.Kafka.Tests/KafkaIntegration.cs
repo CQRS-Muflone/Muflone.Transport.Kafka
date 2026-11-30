@@ -10,7 +10,7 @@ public sealed class KafkaIntegrationTheoryAttribute : TheoryAttribute
 }
 
 public sealed class KafkaIntegrationFactAttribute : FactAttribute
-{
+    {
     public KafkaIntegrationFactAttribute() => Skip = KafkaIntegration.SkipReason;
 }
 
