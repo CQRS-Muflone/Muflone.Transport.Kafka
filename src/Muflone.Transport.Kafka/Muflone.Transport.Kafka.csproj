@@ -14,7 +14,7 @@
 		<PackageLicenseExpression>MIT</PackageLicenseExpression>
 		<PackageRequireLicenseAcceptance>True</PackageRequireLicenseAcceptance>
 		<GeneratePackageOnBuild>True</GeneratePackageOnBuild>
-		<Version>10.0.0</Version>
+		<Version>10.1.0</Version>
 		<PackageReleaseNotes>
 			First alpha release of Muflone.Transport.Kafka, a transport implementation for Apache Kafka in the Muflone ecosystem. This release includes basic functionality for sending and receiving messages, as well as integration with the Muflone framework. Please note that this is an alpha release and may contain bugs or incomplete features.
 			Feedback and contributions are welcome!
@@ -22,10 +22,10 @@
 	</PropertyGroup>
 
 	<ItemGroup>
-		<!--<None Include="..\..\..\Logo.png">
+		<None Include="..\..\..\Logo.png">
 			<Pack>True</Pack>
 			<PackagePath>\</PackagePath>
-		</None>-->
+		</None>
 		<None Include="..\..\README.md">
 			<Pack>True</Pack>
 			<PackagePath>\</PackagePath>
