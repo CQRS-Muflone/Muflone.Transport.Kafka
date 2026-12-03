@@ -204,7 +204,7 @@ public class DeadLetterTest
         public List<string> Attempts { get; } = [];
         public TaskCompletionSource NextReceived { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
 
-        public void Record(OrderCreated message)
+        public Task Record(OrderCreated message)
         {
             Attempts.Add(message.OrderNumber);
             if (fail && message.OrderNumber == "failed")
