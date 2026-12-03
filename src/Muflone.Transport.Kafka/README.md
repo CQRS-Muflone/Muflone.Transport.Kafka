@@ -5,15 +5,6 @@
 
 Muflone extension to manage messages on Kafka, designed for CQRS and Event Sourcing architectures.
 
-## Breaking Changes
-
-### v10.1.0 - Handler subscription alignment
-
-Kafka now supports the same `IMessageSubscriber` and `MessageHandlersStarter` integration style used by `Muflone.Transport.RabbitMQ`.
-
-Explicit consumers are still supported, but the transport can now also dispatch handlers through Muflone's subscriber infrastructure without relying on the old consumer-subscription approach.
-
----
 
 ## Features
 
@@ -22,6 +13,8 @@ Explicit consumers are still supported, but the transport can now also dispatch 
 - **Automatic Handler Dispatch** - Supports `IMessageSubscriber` and `MessageHandlersStarter`, aligned with the RabbitMQ transport
 - **Explicit Consumers** - Supports `CommandConsumerBase`, `DomainEventsConsumerBase`, and `IntegrationEventsConsumerBase`
 - **Topic Naming Convention** - Customize topic naming through `KafkaConfiguration.TopicNamingConvention`
+- **Schema Registry Integration** - Supports Confluent Schema Registry for `Json`, `Avro`, and `Protobuf`
+- **Basic Auth** - Supports SASL basic auth for Kafka brokers and HTTP Basic Auth for Schema Registry
 - **Async-first** - All operations use async/await
 - **.NET 10** - Built for `net10.0` with nullable reference types
 
@@ -121,9 +114,9 @@ public class OrderCreatedEventHandler : IDomainEventHandlerAsync<OrderCreated>
 }
 ```
 
-### 3. Create consumers
+### 3. Create explicit consumers (optional)
 
-Consumers wire messages to their handlers. Extend the appropriate base class:
+For automatic handler subscriptions, skip to step 4. To wire messages to handlers through explicit consumers, extend the appropriate base class.
 
 ```csharp
 // Command consumer (one handler per command)
@@ -178,7 +171,11 @@ public class OrderShippedConsumer : IntegrationEventsConsumerBase<OrderShipped>
 
 ### 4. Register services in DI
 
+For automatic subscriptions, register the transport and your handlers. `MessageHandlersStarter` discovers the handlers and starts `KafkaSubscriber` when the host starts. This path supports retries and the optional dead-letter topic.
+
 ```csharp
+using Muflone;
+
 var builder = WebApplication.CreateBuilder(args);
 
 var loggerFactory = LoggerFactory.Create(logging => logging.AddConsole());
@@ -191,15 +188,22 @@ var kafkaConfiguration = new KafkaConfiguration(
     autoOffsetReset: AutoOffsetReset.Earliest
 );
 
-// Register handlers
-builder.Services.AddScoped<ICommandHandlerAsync<CreateOrder>, CreateOrderCommandHandler>();
-builder.Services.AddScoped<IDomainEventHandlerAsync<OrderCreated>, OrderCreatedEventHandler>();
+kafkaConfiguration.BrokerUsername = "kafka-user";
+kafkaConfiguration.BrokerPassword = "kafka-password";
+kafkaConfiguration.SchemaRegistryUrl = "https://localhost:8081";
+kafkaConfiguration.SchemaRegistryUsername = "schema-user";
+kafkaConfiguration.SchemaRegistryPassword = "schema-password";
+kafkaConfiguration.SerializationFormat = KafkaSerializationFormat.Json;
 
-// Register Muflone Kafka transport
+// Optional. Create this topic on the broker first.
+// kafkaConfiguration.DeadLetterTopic = "muflone.dead-letter";
+
 builder.Services.AddMufloneTransportKafka(loggerFactory, kafkaConfiguration);
+builder.Services.AddCommandHandler<CreateOrderCommandHandler>();
+builder.Services.AddDomainEventHandler<OrderCreatedEventHandler>();
 ```
 
-If you want to register explicit consumers too:
+For explicit consumers, keep the transport registration and use the registration below for the message types handled by those consumers. Choose one registration path per message type.
 
 ```csharp
 builder.Services.AddMufloneKafkaConsumers(
@@ -274,6 +278,35 @@ new KafkaConfiguration(bootstrapServers, groupId, clientId, AutoOffsetReset.Earl
 | `groupId`           | Consumer group id used by Kafka consumers           | -          |
 | `clientId`          | Client id used by the producer and subscribers      | `groupId`  |
 | `autoOffsetReset`   | Kafka offset reset strategy                         | `Earliest` |
+
+### Broker basic auth
+
+```csharp
+kafkaConfiguration.BrokerUsername = "kafka-user";
+kafkaConfiguration.BrokerPassword = "kafka-password";
+kafkaConfiguration.BrokerSecurityProtocol = SecurityProtocol.SaslSsl;
+kafkaConfiguration.BrokerSaslMechanism = SaslMechanism.Plain;
+```
+
+### Schema Registry and serialization format
+
+The transport keeps using the configured Muflone `ISerializer` for the domain message payload and wraps that payload in a Kafka envelope managed through Schema Registry.
+
+This means:
+
+- existing Muflone messages do not need to become Avro or Protobuf classes
+- Kafka producer/consumer wire format is controlled by `KafkaSerializationFormat`
+- Schema Registry subjects are registered through the Confluent .NET serdes packages
+
+```csharp
+kafkaConfiguration.SchemaRegistryUrl = "https://localhost:8081";
+kafkaConfiguration.SchemaRegistryUsername = "schema-user";
+kafkaConfiguration.SchemaRegistryPassword = "schema-password";
+kafkaConfiguration.SchemaRegistryAutoRegisterSchemas = true;
+kafkaConfiguration.SerializationFormat = KafkaSerializationFormat.Avro;
+// or KafkaSerializationFormat.Json
+// or KafkaSerializationFormat.Protobuf
+```
 
 
 ### Custom topic naming
